@@ -6,15 +6,15 @@ Operate a single-host multilingual news crawler whose source list improves from 
 
 ## Now
 
-- **Router project token, LIVE at `c5739d5` since 2026-11-26 18:54 UTC.**
+- **Router project token, LIVE at `7d9ac4d` since 2026-11-26 19:23 UTC.**
   `POSINUS_ROUTER_AUTH_TOKEN` in `/etc/posinus/crawler.env` is the posinus project token
   (`mrp_…`); the grant holds `deepseek` / `deepseek-v4-pro`, the translation pair.
   `model_router.py` reads the router's error codes: a refused token, a model outside the
   grant, a spent limit or a busy shared server shows on the news page in Russian instead
   of «model router returned HTTP N». `app_url`/`app_name` and `POSINUS_APP_*` removed.
-  A cut-short answer or a reset reads «model router is unavailable» (committed after
-  `c5739d5`, needs a posinus-web restart). 191 tests. Not tried live: nobody has pressed
-  «Перевести» since the switch. The pipeline half is in its STATE.
+  A cut-short answer or a reset reads «model router is unavailable». 191 tests. Not tried
+  live: nobody has pressed «Перевести» since the switch (the pair is in the grant per
+  `router_check.py`). The pipeline half is in its STATE.
 - **Big sources are not auto-paused for their share (2026-11-09).** 15+ selected news in 30
   days keeps a source active and lets it out of probation without the 80% extraction check
   (`LOW_YIELD_KEEP_POSITIVES`). `bbe2024` LIVE; the extraction-check fix after it is not yet. Why: The Guardian, paused 2026-10-22 at 1.98% < 2%, gave

@@ -22,14 +22,18 @@ a publish-ready retelling, and posts them to the platforms.
   the first call, marks nothing, closes the run row as `failed`, exits 3 and raises a
   `notify.py` alarm. 459 tests. Verified live: `tools/router_check.py` shows all pairs
   granted; evaluator runs 49061 and 49064 closed `ok` (17 and 4 evaluated, shadow decide
-  agreed 3 of 3); the router logs the rows under project `posinus`, preparer retellings
-  included. Not seen live yet: a generated illustration, the 08:00 MSK «Картина дня» of
-  2026-11-27, and the refusal path itself (no refusal has happened on the new code). The
-  36 minutes of 401 left 30 evaluator failures and a few preparer `error` rows, all retried.
-- **A broken router connection fails one call, not the run (2026-11-26).** `_post` turns a
-  refused, reset, timed-out or cut-short answer into `McpError`; before, an `IncompleteRead`
-  ended preparer run 49052 when the router restarted. 461 tests. Committed, needs a
-  `git pull` on prod (the crawler half needs a posinus-web restart).
+  agreed 3 of 3); preparer run 49069 generated a picture and the vision check dropped one;
+  every router row since 18:56 UTC is `ok` under project `posinus` (chat, decide,
+  generate_image). The refusal is read correctly off the live router: `router_check.py`
+  with an invalid token prints «роутер отказал проекту (unauthenticated)…» and exits 3.
+  Not seen live yet: the 08:00 MSK «Картина дня» of 2026-11-27 (`openai/gpt-5.6-sol` has
+  not been called under the project), and a refused run with its `notify.py` alarm. The
+  36 minutes of 401 left 30 evaluator failures and a few preparer `error` rows; all were
+  retried, no `error` row remains.
+- **A broken router connection fails one call, not the run, LIVE at `7d9ac4d` since
+  2026-11-26 19:23 UTC.** `_post` turns a refused, reset, timed-out or cut-short answer into
+  `McpError`; before, an `IncompleteRead` ended preparer run 49052 when the router
+  restarted. 461 tests. Not seen on a live break.
 - **«Снять новость», LIVE at `65fe88f` since 2026-11-08 (owner ran update + install.sh,
   `posinus-takedown-run.path` active).** `takedown.py` plus `posinus-takedown{.service,-run.path}`:
   a `takedown-<id>.json` request from «Эфир → Вышло» deletes the post on Telegram, VK,
