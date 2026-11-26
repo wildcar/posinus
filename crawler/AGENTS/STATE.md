@@ -13,8 +13,8 @@ Operate a single-host multilingual news crawler whose source list improves from 
   called before 2026-09-20, so it is easy to miss). `model_router.py` reads the router's
   error codes: a refused token, a model outside the grant, a spent limit or a busy shared
   server shows on the news page in Russian instead of «model router returned HTTP N».
-  `app_url`/`app_name` and `POSINUS_APP_*` removed. 187 tests. Needs a posinus-web restart
-  (`update-ubuntu.sh`); the pipeline half is in its STATE.
+  `app_url`/`app_name` and `POSINUS_APP_*` removed. 187 tests. Committed as `a1e5dfb`, NOT
+  deployed: needs `update-ubuntu.sh` (refused to the agent); the pipeline half is in its STATE.
 - **Big sources are not auto-paused for their share (2026-11-09).** 15+ selected news in 30
   days keeps a source active and lets it out of probation without the 80% extraction check
   (`LOW_YIELD_KEEP_POSITIVES`). `bbe2024` LIVE; the extraction-check fix after it is not yet. Why: The Guardian, paused 2026-10-22 at 1.98% < 2%, gave

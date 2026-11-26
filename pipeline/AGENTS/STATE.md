@@ -22,8 +22,10 @@ a publish-ready retelling, and posts them to the platforms.
   evaluator / preparer / daypic run at the first call, marks nothing, closes the run row as
   `failed`, exits 3 and raises a `notify.py` alarm; lenient checks no longer swallow it.
   `app_url`/`app_name` and `ROUTER_APP_*` removed; `install.sh` no longer copies the dead
-  `AUTH_TOKEN`. `tools/router_check.py` compares the grant with the pins. 459 tests. Not
-  seen against the live router: no project token existed when this was written. After the
+  `AUTH_TOKEN`. `tools/router_check.py` compares the grant with the pins. 459 tests.
+  Committed as `a1e5dfb`, NOT deployed: `update-ubuntu.sh` was refused to the agent, prod
+  still runs the old client (an error per news item, preparer rows go to `error` and are
+  retried). Not seen against the live router: no project token existed yet. After the
   token is in: run `router_check.py`, then watch one evaluator run close `ok`.
 - **«Снять новость», LIVE at `65fe88f` since 2026-11-08 (owner ran update + install.sh,
   `posinus-takedown-run.path` active).** `takedown.py` plus `posinus-takedown{.service,-run.path}`:
