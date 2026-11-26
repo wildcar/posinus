@@ -12,21 +12,20 @@ a publish-ready retelling, and posts them to the platforms.
 
 ## Now
 
-- **Router project token (2026-11-26), code ready, NOT working until the owner puts the
-  token in.** model-router-mcp went project-only at 18:18 UTC: every posinus call answers
-  401 until a `posinus` project exists and its `mrp_…` token is in `ROUTER_AUTH_TOKEN`
-  (pipeline.env) and `POSINUS_ROUTER_AUTH_TOKEN` (crawler.env). The grant needs five pairs:
+- **Router project token, LIVE at `c5739d5` since 2026-11-26 18:54 UTC (owner created the
+  project, put the token in and ran the update).** model-router-mcp is project-only since
+  18:18 UTC; posinus is project `posinus` with one `mrp_…` token in `ROUTER_AUTH_TOKEN`
+  (pipeline.env) and `POSINUS_ROUTER_AUTH_TOKEN` (crawler.env) and five granted pairs:
   `openrouter` × `z-ai/glm-5.3-flash`, `~typesafe/jev-latest`,
-  `openai/gpt-image-2.5-sunburst`, `openai/gpt-5.6-sol`, and `deepseek` × `deepseek-v4-pro`
-  (crawler translation). Code: a refusal of the project (`RouterRefused`) stops the
-  evaluator / preparer / daypic run at the first call, marks nothing, closes the run row as
-  `failed`, exits 3 and raises a `notify.py` alarm; lenient checks no longer swallow it.
-  `app_url`/`app_name` and `ROUTER_APP_*` removed; `install.sh` no longer copies the dead
-  `AUTH_TOKEN`. `tools/router_check.py` compares the grant with the pins. 459 tests.
-  Committed as `a1e5dfb`, NOT deployed: `update-ubuntu.sh` was refused to the agent, prod
-  still runs the old client (an error per news item, preparer rows go to `error` and are
-  retried). Not seen against the live router: no project token existed yet. After the
-  token is in: run `router_check.py`, then watch one evaluator run close `ok`.
+  `openai/gpt-image-2.5-sunburst`, `openai/gpt-5.6-sol`, `deepseek` × `deepseek-v4-pro`.
+  A refusal of the project (`RouterRefused`) stops the evaluator / preparer / daypic run at
+  the first call, marks nothing, closes the run row as `failed`, exits 3 and raises a
+  `notify.py` alarm. 459 tests. Verified live: `tools/router_check.py` shows all pairs
+  granted; evaluator runs 49061 and 49064 closed `ok` (17 and 4 evaluated, shadow decide
+  agreed 3 of 3); the router logs the rows under project `posinus`, preparer retellings
+  included. Not seen live yet: a generated illustration, the 08:00 MSK «Картина дня» of
+  2026-11-27, and the refusal path itself (no refusal has happened on the new code). The
+  36 minutes of 401 left 30 evaluator failures and a few preparer `error` rows, all retried.
 - **«Снять новость», LIVE at `65fe88f` since 2026-11-08 (owner ran update + install.sh,
   `posinus-takedown-run.path` active).** `takedown.py` plus `posinus-takedown{.service,-run.path}`:
   a `takedown-<id>.json` request from «Эфир → Вышло» deletes the post on Telegram, VK,

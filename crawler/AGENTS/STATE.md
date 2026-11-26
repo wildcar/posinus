@@ -6,15 +6,14 @@ Operate a single-host multilingual news crawler whose source list improves from 
 
 ## Now
 
-- **Router project token (2026-11-26), code ready, translation refused until the owner puts
-  the token in.** model-router-mcp takes project tokens only since 18:18 UTC;
-  `POSINUS_ROUTER_AUTH_TOKEN` in `/etc/posinus/crawler.env` must become the posinus `mrp_…`
-  token, and the grant must hold `deepseek` / `deepseek-v4-pro` (the translation pair, last
-  called before 2026-09-20, so it is easy to miss). `model_router.py` reads the router's
-  error codes: a refused token, a model outside the grant, a spent limit or a busy shared
-  server shows on the news page in Russian instead of «model router returned HTTP N».
-  `app_url`/`app_name` and `POSINUS_APP_*` removed. 187 tests. Committed as `a1e5dfb`, NOT
-  deployed: needs `update-ubuntu.sh` (refused to the agent); the pipeline half is in its STATE.
+- **Router project token, LIVE at `c5739d5` since 2026-11-26 18:54 UTC.**
+  `POSINUS_ROUTER_AUTH_TOKEN` in `/etc/posinus/crawler.env` is the posinus project token
+  (`mrp_…`); the grant holds `deepseek` / `deepseek-v4-pro`, the translation pair.
+  `model_router.py` reads the router's error codes: a refused token, a model outside the
+  grant, a spent limit or a busy shared server shows on the news page in Russian instead
+  of «model router returned HTTP N». `app_url`/`app_name` and `POSINUS_APP_*` removed.
+  187 tests. Not tried live: nobody has pressed «Перевести» since the switch. The pipeline
+  half is in its STATE.
 - **Big sources are not auto-paused for their share (2026-11-09).** 15+ selected news in 30
   days keeps a source active and lets it out of probation without the 80% extraction check
   (`LOW_YIELD_KEEP_POSITIVES`). `bbe2024` LIVE; the extraction-check fix after it is not yet. Why: The Guardian, paused 2026-10-22 at 1.98% < 2%, gave
