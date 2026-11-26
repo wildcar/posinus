@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import http.client
 import json
 import logging
 import os
@@ -252,6 +253,14 @@ def _post(url: str, token: str | None, payload: dict[str, Any], timeout: float) 
                 url = urllib.parse.urljoin(url, exc.headers["Location"])
                 continue
             raise _http_failure(exc) from exc
+        except (http.client.HTTPException, OSError) as exc:
+            # A connection that broke: refused, reset, timed out, or cut in the
+            # middle of the answer. urlopen wraps only what fails before the
+            # status line into URLError; a body cut short arrives raw, as
+            # IncompleteRead or a bare socket error, and no caller's handler
+            # names those. On 2026-11-26 the router restarted under a preparer
+            # call and the IncompleteRead took the whole run down.
+            raise McpError(f"router connection failed: {type(exc).__name__}: {exc}") from exc
     raise McpError("too many redirects")
 
 

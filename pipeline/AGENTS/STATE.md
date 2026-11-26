@@ -26,6 +26,10 @@ a publish-ready retelling, and posts them to the platforms.
   included. Not seen live yet: a generated illustration, the 08:00 MSK «Картина дня» of
   2026-11-27, and the refusal path itself (no refusal has happened on the new code). The
   36 minutes of 401 left 30 evaluator failures and a few preparer `error` rows, all retried.
+- **A broken router connection fails one call, not the run (2026-11-26).** `_post` turns a
+  refused, reset, timed-out or cut-short answer into `McpError`; before, an `IncompleteRead`
+  ended preparer run 49052 when the router restarted. 461 tests. Committed, needs a
+  `git pull` on prod (the crawler half needs a posinus-web restart).
 - **«Снять новость», LIVE at `65fe88f` since 2026-11-08 (owner ran update + install.sh,
   `posinus-takedown-run.path` active).** `takedown.py` plus `posinus-takedown{.service,-run.path}`:
   a `takedown-<id>.json` request from «Эфир → Вышло» deletes the post on Telegram, VK,

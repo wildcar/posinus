@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import sqlite3
@@ -546,6 +547,23 @@ class RouterRefusalTests(unittest.TestCase):
         with self.assertRaises(evaluator.McpError) as caught:
             self._post_failing_with(_http_error(502, b"Bad Gateway"))
         self.assertIn("HTTP 502", str(caught.exception))
+
+    def test_an_answer_cut_short_is_an_ordinary_failure(self):
+        # 2026-11-26 18:18 UTC: the router restarted mid-answer and the raw
+        # IncompleteRead ended the preparer run instead of failing one item.
+        for broken in (http.client.IncompleteRead(b"x" * 135), ConnectionResetError(104, "reset"),
+                       TimeoutError("timed out"), urllib.error.URLError("refused")):
+            with self.subTest(error=type(broken).__name__):
+                with self.assertRaises(evaluator.McpError) as caught:
+                    self._post_failing_with(broken)
+                self.assertIn(type(broken).__name__, str(caught.exception))
+
+    def test_a_body_that_breaks_while_being_read_is_an_ordinary_failure(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"")
+        with mock.patch.object(evaluator.urllib.request, "urlopen", return_value=response):
+            with self.assertRaises(evaluator.McpError):
+                evaluator.call_tool("http://router/mcp/", "chat", {}, token="mrp_x")
 
     def _tool_error(self, text):
         raw = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {

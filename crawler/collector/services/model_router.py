@@ -1,3 +1,4 @@
+import http.client
 import json
 import re
 import urllib.error
@@ -84,8 +85,10 @@ def _post(url: str, token: str, payload: dict[str, Any], timeout: float) -> tupl
                 url = urllib.parse.urljoin(url, exc.headers["Location"])
                 continue
             raise _http_failure(exc) from exc
-        except (TimeoutError, urllib.error.URLError) as exc:
-            reason = getattr(exc, "reason", str(exc))
+        except (http.client.HTTPException, OSError) as exc:
+            # OSError covers URLError, a timeout and a reset; HTTPException is an
+            # answer cut short (IncompleteRead), which urlopen does not wrap.
+            reason = getattr(exc, "reason", None) or f"{type(exc).__name__}: {exc}"
             raise ModelRouterError(f"model router is unavailable: {reason}") from exc
     raise ModelRouterError("model router returned too many redirects")
 

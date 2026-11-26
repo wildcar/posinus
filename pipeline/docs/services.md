@@ -576,7 +576,8 @@ list of granted provider/model pairs and, later, a monthly limit. `evaluator.cal
 two kinds of failure apart:
 
 - an outage or a provider error is `McpError`, handled as before: the item stays in its queue,
-  the lenient checks let it through;
+  the lenient checks let it through. A broken connection is one of these too, whether it was
+  refused, reset, timed out or cut in the middle of the answer (`IncompleteRead`);
 - a refusal of the project (`unauthenticated`, `project_suspended`, `operator_only`,
   `model_not_allowed`, `outside_perimeter`, `limit_exceeded`) is `RouterRefused`, read from
   the HTTP error envelope or from the `[code=…]` tail of an MCP tool error. It is not an

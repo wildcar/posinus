@@ -1,5 +1,6 @@
 """The router client: a refusal of the project must not read as an outage."""
 
+import http.client
 import io
 import json
 import urllib.error
@@ -52,6 +53,18 @@ def test_a_bare_401_still_means_the_credential(monkeypatch):
 def test_an_unexplained_http_error_keeps_its_status(monkeypatch):
     error = _raises(monkeypatch, _http_error(502, b"Bad Gateway"))
     assert str(error) == "model router returned HTTP 502"
+    assert error.code == ""
+
+
+@pytest.mark.parametrize("broken", [
+    http.client.IncompleteRead(b"x" * 135),
+    ConnectionResetError(104, "reset"),
+    TimeoutError("timed out"),
+    urllib.error.URLError("refused"),
+])
+def test_a_broken_connection_is_reported_as_unavailable(monkeypatch, broken):
+    error = _raises(monkeypatch, broken)
+    assert str(error).startswith("model router is unavailable: ")
     assert error.code == ""
 
 
