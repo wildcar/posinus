@@ -131,9 +131,10 @@ Config (in `/etc/posinus/pipeline.env`):
 - `EVALUATOR_DB_PATH`, `MEDIA_DIR`, `NEWS_DB_PATH`, `PREPARER_USER_AGENT`.
 - Model routing: `ROUTER_AUTH_TOKEN`, `ROUTER_MCP_URL`, `EVALUATOR_PROVIDER`,
   `EVALUATOR_MODEL` (empty → router picks), `EVALUATOR_TIER`.
-- `ROUTER_APP_URL` (default `https://wildcar.org`), `ROUTER_APP_NAME` (default
-  `Positive news`) — the application identity in every router call, shared by all
-  pipeline scripts; the router forwards it to providers that take one, URL wins.
+- `ROUTER_AUTH_TOKEN` is the posinus PROJECT token (`mrp_…`) since 2026-11-26. It names
+  the application too: `ROUTER_APP_URL` / `ROUTER_APP_NAME` are gone, the router ignores
+  `app_url` / `app_name`. The project is served only the provider/model pairs granted to
+  it; see «Router refusals» below.
 - `PREPARER_ROUTER_USER_ID` (default `news-preparer`) — `external_user_id` of the retelling
   calls, so the router does not bill them to `news-evaluator`.
 - `IMAGE_PROVIDER` (default `openrouter`), `IMAGE_MODEL` (default
@@ -568,6 +569,36 @@ Gotchas:
 - files older than `DAYPIC_KEEP_DAYS` (90) — both renditions and the manifest — are
   deleted by retention.py; rows stay and the gallery says «файл удалён по сроку».
 
+## Router refusals
+
+Since 2026-11-26 model-router-mcp serves a project: one `mrp_…` token for all of posinus, a
+list of granted provider/model pairs and, later, a monthly limit. `evaluator.call_tool` tells
+two kinds of failure apart:
+
+- an outage or a provider error is `McpError`, handled as before: the item stays in its queue,
+  the lenient checks let it through;
+- a refusal of the project (`unauthenticated`, `project_suspended`, `operator_only`,
+  `model_not_allowed`, `outside_perimeter`, `limit_exceeded`) is `RouterRefused`, read from
+  the HTTP error envelope or from the `[code=…]` tail of an MCP tool error. It is not an
+  `McpError` on purpose, so no lenient path swallows it.
+
+A refusal stops the evaluator, preparer or daypic run at the first call. Nothing is recorded
+against the item or the day, the run row closes as `failed` with the reason in Russian and
+`router_refused` / `router_answer` in its counters, the script exits with code 3, and
+`notify.py` sends «Роутер моделей отказал проекту…». The only way out is the router's
+operator: a new token, the model added to the grant, the limit raised. `provider_busy` (503)
+is a queue, not a refusal: the next timer run is the retry.
+
+Before pinning a new model (env, a daypic slot, the crawler's translation), have it granted,
+then check:
+
+```bash
+sudo -u posinus-pipeline bash -c 'set -a; . /etc/posinus/pipeline.env; set +a; \
+  python3 /opt/posinus/pipeline/tools/router_check.py --also deepseek/deepseek-v4-pro'
+```
+
+It calls `get_project` only (no model call) and prints every pinned pair as granted or not.
+
 ## notify.py
 
 Two timers, one script. `posinus-notify.timer` runs `notify.py` hourly and sends an alarm only
@@ -578,8 +609,10 @@ are items given up on — on 2026-09-11 the dead token's rows raised «ВКон�
 a queue empty for three days, a «Картина дня» whose generation gave the day up (the slot's
 latest `daypic_item` is `error` with `DAYPIC_MAX_ATTEMPTS` attempts and no older than
 yesterday — a still-retrying failure is not an alarm, a slot switched off after a bad morning
-is not one forever) or a platform refusing the picture three times within a day, under the
-same «accepted nothing since» rule.
+is not one forever), a platform refusing the picture three times within a day, under the
+same «accepted nothing since» rule, or a run the model router refused (the latest finished
+evaluator, preparer or daypic run within a day carries `router_refused`; one alarm per code,
+gone by itself after the first accepted run).
 `posinus-notify-digest.timer` sends one sentence at 09:00 Moscow time, with «Не вышла:
 Картина дня» appended when yesterday's issue did not go out. The same alarm is not repeated
 within 12 hours (`notification` table). The daypic tables belong to `daypic.py`; when they do

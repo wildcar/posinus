@@ -654,7 +654,6 @@ def review_illustrations(
             "image_mime": mime,
             "params": evaluator.reasoning_params(cfg.image_check_provider, "low"),
         }
-        arguments.update(evaluator.app_identity(router_cfg))
         if cfg.image_check_provider:
             arguments["provider"] = cfg.image_check_provider
         if cfg.image_check_model:
@@ -741,8 +740,10 @@ def review_prepared_images(cfg: PreparerConfig, router_cfg: "evaluator.Config",
                         "INSERT INTO illustration (news_id, position, file_path, caption, "
                         "source_url, downloaded_at) VALUES (?, 1, ?, ?, ?, ?)",
                         (row["news_id"], entry["path"], entry["caption"], entry["source_url"], now))
+                    # Per picture: a router refusal on the next one ends the sweep
+                    # with an exception, and a paid picture must keep its row.
+                    con.commit()
                     generated += 1
-            con.commit()
         log.info("review finished: %d pictures of %d prepared items checked, %d dropped, "
                  "%d generated for pictureless items", checked, len(by_news), dropped, generated)
         if counters is not None:
@@ -795,7 +796,6 @@ def generate_illustration(
         "external_user_id": router_cfg.router_user or router_cfg.selector_name,
         "prompt": build_image_prompt(title, paragraphs),
     }
-    arguments.update(evaluator.app_identity(router_cfg))
     if cfg.image_provider:
         arguments["provider"] = cfg.image_provider
     if cfg.image_model:
@@ -1377,9 +1377,15 @@ def run(cfg: PreparerConfig, router_cfg: "evaluator.Config", limit: int, dry_run
         log.info("selected %d, prepared %d, queue %d (limit %d)", len(selected), len(done), len(queue), limit)
 
         prepared, failed, generated, dropped, repeats = 0, 0, 0, 0, 0
+        refused: evaluator.RouterRefused | None = None
         for news in queue:
             try:
                 result = prepare_one(cfg, router_cfg, news, dry_run, ignored, own_con)
+            except evaluator.RouterRefused as exc:
+                # Not this item's fault and not recorded against it: it stays in
+                # the queue as it was, with everything behind it.
+                refused = exc
+                break
             except (evaluator.EvaluationInvalid, evaluator.McpError, urllib.error.URLError) as exc:
                 failed += 1
                 log.error("news %s: preparation failed: %s", news["news_id"], exc)
@@ -1413,12 +1419,19 @@ def run(cfg: PreparerConfig, router_cfg: "evaluator.Config", limit: int, dry_run
         if counters is not None:
             counters.update(queue=len(selected), prepared=prepared, failed=failed, repeats=repeats,
                             images_generated=generated, images_dropped=dropped)
+        if refused is not None:
+            # Raised, not returned: the run row closes as failed with this text
+            # (see evaluator.run).
+            evaluator.note_refusal(counters, refused)
+            log.error("stopped at news %s, it and the rest stay in queue", news["news_id"])
+            raise refused
         return 0 if failed == 0 else 1
     finally:
         news_con.close()
         own_con.close()
 
 
+@evaluator.stops_on_refusal
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepare selected news into markdown retellings.")
     parser.add_argument("--limit", type=int, default=5, help="batch size (default 5)")

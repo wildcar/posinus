@@ -498,7 +498,6 @@ def generate_picture(
             "external_user_id": router_cfg.router_user or DAYPIC_ROUTER_USER,
             "prompt": text,
         }
-        arguments.update(evaluator.app_identity(router_cfg))
         if provider:
             arguments["provider"] = provider
         if model:
@@ -987,6 +986,7 @@ def run(cfg: DaypicConfig, router_cfg: "evaluator.Config", dry_run: bool,
              day, len(slots), ", ".join(platforms), " (dry-run)" if dry_run else "")
 
     generated, published, failed, skipped = 0, 0, 0, 0
+    refused: evaluator.RouterRefused | None = None
     own = open_own_db(cfg.own_db)
     try:
         for slot in slots:
@@ -1007,7 +1007,15 @@ def run(cfg: DaypicConfig, router_cfg: "evaluator.Config", dry_run: bool,
                                 slot.slot, row["attempts"])
                     continue
                 style = pick_style(slot.styles, used_styles(own, slot.slot, day))
-                prompt, description, prompt_model = build_prompt(router_cfg, slot, now_local, style)
+                # A refusal is not an attempt: nothing is recorded against the
+                # day, or four refused passes would give the issue up for good.
+                # `continue`, not `break`: another slot may hold a finished
+                # picture that only waits for its platforms.
+                try:
+                    prompt, description, prompt_model = build_prompt(router_cfg, slot, now_local, style)
+                except evaluator.RouterRefused as exc:
+                    refused = exc
+                    continue
                 if dry_run:
                     log.info("slot %s [dry-run]: style '%s', prompt via %s; no image call is spent",
                              slot.slot, style, prompt_model)
@@ -1017,6 +1025,9 @@ def run(cfg: DaypicConfig, router_cfg: "evaluator.Config", dry_run: bool,
                     continue
                 try:
                     vertical, wide, image_model = generate_pictures(cfg, router_cfg, slot, prompt, day)
+                except evaluator.RouterRefused as exc:
+                    refused = exc
+                    continue
                 except DaypicError as exc:
                     failed += 1
                     log.error("slot %s: %s", slot.slot, exc)
@@ -1043,11 +1054,16 @@ def run(cfg: DaypicConfig, router_cfg: "evaluator.Config", dry_run: bool,
                             failed=failed, not_due=skipped)
         log.info("finished: %d generated, %d published, %d failed%s",
                  generated, published, failed, " (dry-run, nothing sent)" if dry_run else "")
+        if refused is not None:
+            evaluator.note_refusal(counters, refused)
+            log.error("generation refused by the router, no attempt is counted against the day")
+            raise refused
         return 0 if failed == 0 else 1
     finally:
         own.close()
 
 
+@evaluator.stops_on_refusal
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate and publish the daily picture.")
     parser.add_argument("--slot", default=None, help="run only this slot")

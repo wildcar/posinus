@@ -69,9 +69,22 @@ site content the pipeline produced.
 
 ## Credentials & secrets
 
-- Router Bearer token: `AUTH_TOKEN` in `/opt/model-router-mcp/.env` (root-readable via sudo).
-  The crawler reads it as `POSINUS_ROUTER_AUTH_TOKEN`, the pipeline as `ROUTER_AUTH_TOKEN`.
-  `pipeline/deploy/install.sh` copies it in automatically. Never commit it.
+- Router token: since 2026-11-26 18:18 UTC the router takes a PROJECT token only (`mrp_…`,
+  model-router-mcp ADR-0011). The operator issues it in the router's console under «Проекты»;
+  it is shown once and the router keeps only its hash, so it cannot be read back from
+  anywhere. One token for all of posinus: the crawler reads it as
+  `POSINUS_ROUTER_AUTH_TOKEN` (`/etc/posinus/crawler.env`), the pipeline as
+  `ROUTER_AUTH_TOKEN` (`/etc/posinus/pipeline.env`). The shared `AUTH_TOKEN` in
+  `/opt/model-router-mcp/.env` is read by nothing, and loopback gets no pass. Never commit it.
+- The project is served only the (provider, model) pairs GRANTED to it, pinned or picked.
+  A pair outside the grant answers `model_not_allowed`, which stops the pipeline run that
+  asked (exit code 3, run row `failed`, alarm from `notify.py`). So a new model in
+  `pipeline.env`, in a «Картина дня» slot or in `POSINUS_TRANSLATION_MODEL` needs the
+  operator to add it to the grant FIRST. Pairs in use on 2026-11-26: `openrouter` ×
+  `z-ai/glm-5.3-flash`, `~typesafe/jev-latest`, `openai/gpt-image-2.5-sunburst`,
+  `openai/gpt-5.6-sol`, and `deepseek` × `deepseek-v4-pro` (crawler translation, last
+  called before 2026-09-20, so a grant filled from the recent log misses it). Compare
+  grant and pins with `pipeline/tools/router_check.py` (below); it spends nothing.
 - OpenRouter through the router (in use for pictures and the vision check since
   2026-09-18, when the owner switched the `codex-oauth` provider off): the adapter passes
   `reasoning: {"effort": ...}` (not `reasoning_effort`), `web_search: true` (server tool,
@@ -163,9 +176,15 @@ sudo sqlite3 /var/lib/posinus/posinus.sqlite3 'PRAGMA integrity_check;'
 Manual pipeline batch as the service user:
 
 ```bash
-TOKEN=$(sudo grep '^AUTH_TOKEN=' /opt/model-router-mcp/.env | cut -d= -f2-)
-sudo -u posinus-pipeline env ROUTER_AUTH_TOKEN="$TOKEN" \
-  bash -c 'umask 0007; python3 /opt/posinus/pipeline/evaluator.py --limit 3'
+sudo -u posinus-pipeline bash -c 'set -a; . /etc/posinus/pipeline.env; set +a; umask 0007; \
+  python3 /opt/posinus/pipeline/evaluator.py --limit 3'
+```
+
+Is the project token accepted, and does the grant cover every pinned model (no model call):
+
+```bash
+sudo -u posinus-pipeline bash -c 'set -a; . /etc/posinus/pipeline.env; set +a; \
+  python3 /opt/posinus/pipeline/tools/router_check.py --also deepseek/deepseek-v4-pro'
 ```
 
 ## Host-specific quirks

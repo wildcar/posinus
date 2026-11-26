@@ -87,6 +87,42 @@ class NotifyTests(unittest.TestCase):
         self._prepared(9)
         self._publication(3, "telegram", "ok", when="2026-07-25T11:30:00+00:00")
 
+    def _service_run(self, service, status, counters, started="2026-07-25T11:50:00+00:00"):
+        notify.runlog.open_runlog(self.path).close()   # the table, as the services make it
+        self.con.execute(
+            "INSERT INTO service_run (service, status, started_at, finished_at, counters) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (service, status, started, started, notify.json.dumps(counters)),
+        )
+        self.con.commit()
+
+    def test_a_run_the_router_refused_is_an_alarm(self):
+        self._quiet_news()
+        refused = {"router_refused": "model_not_allowed", "router_answer": "модель z-ai/glm не выдана"}
+        self._service_run("evaluator", "failed", refused)
+        self._service_run("preparer", "failed", refused)
+
+        alarms = notify.collect_alarms(self.con, self.cfg, self.now)
+
+        self.assertEqual([alarm.kind for alarm in alarms], ["router:model_not_allowed"])
+        self.assertIn("модель не выдана проекту", alarms[0].text)
+        self.assertIn("оценка, подготовка", alarms[0].text)
+        self.assertIn("z-ai/glm", alarms[0].text)
+
+    def test_an_accepted_run_after_the_refusal_ends_the_alarm(self):
+        self._quiet_news()
+        self._service_run("evaluator", "failed", {"router_refused": "unauthenticated"})
+        self._service_run("evaluator", "ok", {"evaluated": 3}, started="2026-07-25T11:55:00+00:00")
+        self._service_run("evaluator", "running", {}, started="2026-07-25T11:59:00+00:00")
+        self.assertEqual(notify.collect_alarms(self.con, self.cfg, self.now), [])
+
+    def test_a_run_that_failed_for_another_reason_is_not_a_router_alarm(self):
+        self._quiet_news()
+        self._service_run("preparer", "failed", {"failed": 2})
+        self._service_run("daypic", "failed", {"router_refused": "limit_exceeded"},
+                          started="2026-07-23T05:00:00+00:00")   # stale
+        self.assertEqual(notify.collect_alarms(self.con, self.cfg, self.now), [])
+
     def test_a_platform_failing_three_times_is_an_alarm(self):
         self._prepared(9)  # a non-empty queue, so only the platform alarm can fire
         self._publication(3, "telegram", "ok", when="2026-07-25T11:30:00+00:00")

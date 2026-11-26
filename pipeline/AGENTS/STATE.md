@@ -12,6 +12,19 @@ a publish-ready retelling, and posts them to the platforms.
 
 ## Now
 
+- **Router project token (2026-11-26), code ready, NOT working until the owner puts the
+  token in.** model-router-mcp went project-only at 18:18 UTC: every posinus call answers
+  401 until a `posinus` project exists and its `mrp_…` token is in `ROUTER_AUTH_TOKEN`
+  (pipeline.env) and `POSINUS_ROUTER_AUTH_TOKEN` (crawler.env). The grant needs five pairs:
+  `openrouter` × `z-ai/glm-5.3-flash`, `~typesafe/jev-latest`,
+  `openai/gpt-image-2.5-sunburst`, `openai/gpt-5.6-sol`, and `deepseek` × `deepseek-v4-pro`
+  (crawler translation). Code: a refusal of the project (`RouterRefused`) stops the
+  evaluator / preparer / daypic run at the first call, marks nothing, closes the run row as
+  `failed`, exits 3 and raises a `notify.py` alarm; lenient checks no longer swallow it.
+  `app_url`/`app_name` and `ROUTER_APP_*` removed; `install.sh` no longer copies the dead
+  `AUTH_TOKEN`. `tools/router_check.py` compares the grant with the pins. 459 tests. Not
+  seen against the live router: no project token existed when this was written. After the
+  token is in: run `router_check.py`, then watch one evaluator run close `ok`.
 - **«Снять новость», LIVE at `65fe88f` since 2026-11-08 (owner ran update + install.sh,
   `posinus-takedown-run.path` active).** `takedown.py` plus `posinus-takedown{.service,-run.path}`:
   a `takedown-<id>.json` request from «Эфир → Вышло» deletes the post on Telegram, VK,
@@ -217,13 +230,10 @@ a publish-ready retelling, and posts them to the platforms.
   not done). The existing queue drains by expiry on its own; no rescore. Verified live: the 15:15 UTC
   evaluator run logged `selection profile default.r6`, 3 evaluated / 1 selected (news 15294,
   inspiration 8, positivity 8), the two rejected ones carry `default.r6` in `selector_version`.
-- Since 2026-08-26 every router call from all three scripts carries the application
-  identity: `app_url=https://wildcar.org`, `app_name=Positive news` (env
-  `ROUTER_APP_URL`/`ROUTER_APP_NAME`; an empty value drops the field). The router logs
-  it in `request_logs.app` and forwards it to providers that take one (OpenRouter:
-  HTTP-Referer/X-Title). The crawler's translation calls send the same pair. The first
-  address was `https://dzen.ru/posinus`; the owner changed it to `https://wildcar.org`
-  the same evening. Verified live on prod both times by a chat call through the deployed
+- From 2026-08-26 to 2026-11-26 every router call carried the application identity
+  (`app_url=https://wildcar.org`, `app_name=Positive news`); the router's old log rows of
+  posinus are found by that address. Removed when the router moved to project tokens (see
+  the top entry). Verified live on prod both times by a chat call through the deployed
   pipeline code (external_user_id `posinus-app-identity-check`, openrouter/glm — the
   evaluator's own path): request_logs row 16435 carries the old address, row 16439 the
   new one.

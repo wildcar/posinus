@@ -4,6 +4,12 @@ Newest first. Each entry ≤5 lines using the format defined in `AGENTS.md`.
 
 ---
 
+## 2026-11-26 · Роутер перешёл на токены проектов: отказ останавливает прогон
+- What: клиент читает коды отказа роутера из конверта HTTP и из текста ошибки MCP. Отказ проекту (`RouterRefused`: нет токена, проект приостановлен, модель не выдана, лимит) останавливает прогон оценки, подготовки и картины дня на первом вызове, ничего не помечает, закрывает строку прогона как `failed`, код выхода 3, `notify.py` шлёт сообщение. Мягкие проверки отказ не глотают. Убраны `app_url`/`app_name` и `ROUTER_APP_*`, `install.sh` не копирует мёртвый `AUTH_TOKEN`. Новый `tools/router_check.py`. 459 тестов.
+- Why: model-router-mcp с 18:18 UTC принимает только токен проекта и отдаёт только выданные модели (его ADR-0011). Старый код писал ошибку на каждую новость, а при невыданной модели проверок молча работал бы без них. Парная правка описана в HISTORY краулера.
+- Files: pipeline/{evaluator.py,preparer.py,daypic.py,notify.py,tools/router_check.py,deploy/install.sh,deploy/pipeline.env.example}, tests, AGENTS/SPEC.md, docs/services.md, ../AGENTS/ENV.md, ../docs/deployment.md
+- Next: владелец заводит проект posinus в консоли роутера, выдаёт пять пар моделей и кладёт токен в pipeline.env и crawler.env. Затем `router_check.py` и один прогон оценки.
+
 ## 2026-11-08 · «Снять новость»: снятие со всех площадок по заявке из «Эфира»
 - What: `takedown.py` и юниты `posinus-takedown{.service,-run.path}` разбирают `takedown-<id>.json`: Telegram `deleteMessage`, VK `wall.delete` токеном VK ID, wildcar.ru `note-delete`, wildcar.org по процедуре 8949. Снятая площадка получает `removed` с причиной «решение редактора (оператор)», отказавшая остаётся `ok` с «снять не удалось: …». Публикатор пишет раздел wildcar.org под `wildcar-org.lock`. 430 тестов.
 - Why: просьба владельца, раньше новость снимали руками (8949, 12306). Парная правка веба описана в HISTORY краулера.

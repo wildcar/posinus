@@ -41,6 +41,7 @@ import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+import evaluator
 import publisher
 import runlog
 
@@ -72,6 +73,14 @@ DAYPIC_MAX_ATTEMPTS = int(os.environ.get("DAYPIC_MAX_ATTEMPTS", "4") or 4)
 # A given-up issue counts only while it is the slot's latest and this recent: a
 # slot switched off months ago must not keep reporting its last bad morning.
 DAYPIC_FRESH_DAYS = 1
+
+# The services that call the model router. A run the router refused closes as
+# failed with `router_refused` in its counters (evaluator.RouterRefused): the
+# project's token, its list of models or its limit, never an outage. Such a run
+# stops at the first call and every next one will too, so one is enough for an
+# alarm, and only a person at the router's console can end it.
+ROUTER_SERVICES = {"evaluator": "оценка", "preparer": "подготовка", "daypic": "картина дня"}
+ROUTER_REFUSAL_FRESH_HOURS = 24
 
 PLATFORM_TITLES = {
     "telegram": "Telegram", "site": "wildcar.ru", "vk": "ВКонтакте", "wildcar_org": "wildcar.org", "vk_story": "История ВКонтакте",
@@ -218,6 +227,48 @@ def daypic_alarms(con: sqlite3.Connection, now: datetime) -> list[Alarm]:
     return alarms
 
 
+def router_alarms(con: sqlite3.Connection, now: datetime) -> list[Alarm]:
+    """A service whose latest finished run was refused by the model router.
+
+    The latest one only: the first accepted run after the operator's fix ends
+    the alarm by itself. One alarm per refusal code, naming every service it
+    stopped.
+    """
+    if not _table_exists(con, "service_run"):
+        return []
+    fresh = (now - timedelta(hours=ROUTER_REFUSAL_FRESH_HOURS)).isoformat()
+    marks = ", ".join("?" for _ in ROUTER_SERVICES)
+    stopped: dict[str, list[str]] = {}
+    answers: dict[str, str] = {}
+    for row in con.execute(
+        "SELECT service, counters FROM service_run WHERE id IN ("
+        f"SELECT MAX(id) FROM service_run WHERE status != 'running' AND service IN ({marks}) "
+        "GROUP BY service) AND status = 'failed' AND started_at >= ? ORDER BY service",
+        (*ROUTER_SERVICES, fresh),
+    ):
+        try:
+            counters = json.loads(row["counters"] or "{}")
+        except ValueError:
+            continue
+        code = counters.get("router_refused") if isinstance(counters, dict) else None
+        if not code:
+            continue
+        stopped.setdefault(code, []).append(ROUTER_SERVICES[row["service"]])
+        answers.setdefault(code, str(counters.get("router_answer") or ""))
+    alarms = []
+    for code, services in stopped.items():
+        reason = evaluator.ROUTER_REFUSALS.get(code, "причина не названа")
+        text = (
+            f"Роутер моделей отказал проекту ({code}): {reason}. "
+            f"Остановлено: {', '.join(services)}. Сам роутер работает, отказ снимает "
+            "его оператор в консоли, раздел «Проекты»."
+        )
+        if answers[code]:
+            text += f" Ответ роутера: {answers[code]}"
+        alarms.append(Alarm(kind=f"router:{code}", text=text))
+    return alarms
+
+
 def collect_alarms(con: sqlite3.Connection, cfg: publisher.PublisherConfig, now: datetime) -> list[Alarm]:
     """Only what a person has to act on. Everything else belongs on the screen."""
     alarms: list[Alarm] = []
@@ -278,6 +329,7 @@ def collect_alarms(con: sqlite3.Connection, cfg: publisher.PublisherConfig, now:
                 )
             )
     alarms.extend(daypic_alarms(con, now))
+    alarms.extend(router_alarms(con, now))
     return alarms
 
 

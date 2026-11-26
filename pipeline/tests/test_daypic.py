@@ -318,8 +318,7 @@ class GenerateTests(unittest.TestCase):
                 self.cfg, self.router, make_slot(), "prompt", DAY)
         self.assertTrue(Path(vertical).exists())
         self.assertIsNone(wide)
-        self.assertEqual(calls[0]["app_url"], "https://wildcar.org")
-        self.assertEqual(calls[0]["app_name"], "Positive news")
+        self.assertNotIn("app_url", calls[0])
 
     def test_a_refusal_retries_once_with_the_safe_suffix(self):
         reply = {"image_b64": [base64.b64encode(PNG).decode()], "model_id": "m"}
@@ -513,6 +512,27 @@ class RunTests(unittest.TestCase):
                           ignore_time=ignore_time, counters=counters, now=now,
                           issue_day=issue_day)
         return code, counters
+
+    def test_a_router_refusal_costs_the_day_no_attempt(self):
+        counters: dict = {}
+        refusal = evaluator.RouterRefused("unauthenticated")
+        with mock.patch.object(publisher.PublisherConfig, "from_env", return_value=self.pub_cfg), \
+             mock.patch.object(evaluator, "chat", side_effect=refusal), \
+             mock.patch.object(evaluator, "call_tool") as image_call:
+            with self.assertRaises(evaluator.RouterRefused):
+                daypic.run(self.cfg, self.router, dry_run=False, counters=counters, now=NOW)
+        image_call.assert_not_called()   # no built-in template after a refusal
+        self.assertEqual(self._rows("SELECT * FROM daypic_item"), [])
+        self.assertEqual(counters["router_refused"], "unauthenticated")
+
+    def test_a_refused_picture_call_costs_the_day_no_attempt(self):
+        refusal = evaluator.RouterRefused("model_not_allowed")
+        with mock.patch.object(publisher.PublisherConfig, "from_env", return_value=self.pub_cfg), \
+             mock.patch.object(evaluator, "chat", return_value=dict(CHAT_REPLY)), \
+             mock.patch.object(evaluator, "call_tool", side_effect=refusal):
+            with self.assertRaises(evaluator.RouterRefused):
+                daypic.run(self.cfg, self.router, dry_run=False, counters={}, now=NOW)
+        self.assertEqual(self._rows("SELECT * FROM daypic_item"), [])
 
     def test_a_given_up_day_can_be_redrawn_by_hand(self):
         """2026-09-05/06: four burnt attempts each, the router fixed a day later."""

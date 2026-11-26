@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -490,22 +492,89 @@ class ChatArgumentsTests(unittest.TestCase):
         cfg = Config.from_env({"ROUTER_USER_ID": "someone-else"})
         self.assertEqual(cfg.router_user, "someone-else")
 
-    def test_app_identity_sent_by_default(self):
-        args = build_chat_arguments(Config(), self.MESSAGES)
-        self.assertEqual(args["app_url"], "https://wildcar.org")
-        self.assertEqual(args["app_name"], "Positive news")
-
-    def test_app_identity_from_env(self):
+    def test_app_identity_is_not_sent(self):
+        # The project token names the application since 2026-11-26; a leftover
+        # ROUTER_APP_* in an old pipeline.env changes nothing.
         cfg = Config.from_env({"ROUTER_APP_URL": "https://example.org", "ROUTER_APP_NAME": "Другое"})
-        args = build_chat_arguments(cfg, self.MESSAGES)
-        self.assertEqual(args["app_url"], "https://example.org")
-        self.assertEqual(args["app_name"], "Другое")
-
-    def test_empty_app_identity_omitted(self):
-        cfg = Config.from_env({"ROUTER_APP_URL": "", "ROUTER_APP_NAME": ""})
         args = build_chat_arguments(cfg, self.MESSAGES)
         self.assertNotIn("app_url", args)
         self.assertNotIn("app_name", args)
+
+
+def _http_error(status: int, body: bytes) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("http://router/mcp/", status, "refused", {}, io.BytesIO(body))
+
+
+def _envelope(code: str, message: str = "нет") -> bytes:
+    return json.dumps({"error": {"code": code, "message": message, "log_id": None}}).encode()
+
+
+class RouterRefusalTests(unittest.TestCase):
+    """model-router-mcp ADR-0011: the caller is a project, and a project can be refused."""
+
+    def _post_failing_with(self, error):
+        with mock.patch.object(evaluator.urllib.request, "urlopen", side_effect=error):
+            evaluator.call_tool("http://router/mcp/", "chat", {}, token="mrp_x")
+
+    def test_a_missing_token_is_a_refusal_not_an_outage(self):
+        with self.assertRaises(evaluator.RouterRefused) as caught:
+            self._post_failing_with(_http_error(401, _envelope("unauthenticated", "Нужен токен проекта.")))
+        self.assertEqual(caught.exception.code, "unauthenticated")
+        self.assertIn("токен проекта не принят", str(caught.exception))
+        self.assertIn("Нужен токен проекта.", str(caught.exception))
+        self.assertNotIsInstance(caught.exception, evaluator.McpError)
+
+    def test_a_suspended_project_is_a_refusal(self):
+        with self.assertRaises(evaluator.RouterRefused) as caught:
+            self._post_failing_with(_http_error(403, _envelope("project_suspended")))
+        self.assertEqual(caught.exception.code, "project_suspended")
+
+    def test_a_bare_401_still_means_the_credential(self):
+        with self.assertRaises(evaluator.RouterRefused) as caught:
+            self._post_failing_with(_http_error(401, b"<html>nope</html>"))
+        self.assertEqual(caught.exception.code, "unauthenticated")
+
+    def test_a_busy_provider_is_an_ordinary_failure(self):
+        # 503 provider_busy is a queue: the item stays where it is and the next
+        # timer run is the retry.
+        with self.assertRaises(evaluator.McpError) as caught:
+            self._post_failing_with(_http_error(503, _envelope("provider_busy", "нет слота")))
+        self.assertIn("HTTP 503", str(caught.exception))
+        self.assertIn("provider_busy", str(caught.exception))
+
+    def test_an_http_error_without_an_envelope_is_an_ordinary_failure(self):
+        with self.assertRaises(evaluator.McpError) as caught:
+            self._post_failing_with(_http_error(502, b"Bad Gateway"))
+        self.assertIn("HTTP 502", str(caught.exception))
+
+    def _tool_error(self, text):
+        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+            "isError": True, "content": [{"type": "text", "text": text}]}})
+        with mock.patch.object(evaluator, "_post", return_value=(raw, "application/json")):
+            evaluator.call_tool("http://router/mcp/", "chat", {}, token="mrp_x")
+
+    def test_a_model_outside_the_grant_is_read_from_the_tool_text(self):
+        with self.assertRaises(evaluator.RouterRefused) as caught:
+            self._tool_error("Error executing tool chat: Модель z-ai/glm не выдана проекту posinus "
+                             "[code=model_not_allowed log_id=71 provider=openrouter]")
+        self.assertEqual(caught.exception.code, "model_not_allowed")
+        self.assertIn("log_id=71", str(caught.exception))
+
+    def test_a_spent_limit_is_a_refusal(self):
+        with self.assertRaises(evaluator.RouterRefused) as caught:
+            self._tool_error("лимит исчерпан [code=limit_exceeded]")
+        self.assertEqual(caught.exception.code, "limit_exceeded")
+
+    def test_a_provider_error_stays_an_mcp_error(self):
+        with self.assertRaises(evaluator.McpError) as caught:
+            self._tool_error("upstream 500 [code=provider_error log_id=72 provider_status=500]")
+        self.assertIn("tool chat failed", str(caught.exception))
+
+    def test_main_turns_a_refusal_into_an_exit_code(self):
+        @evaluator.stops_on_refusal
+        def main(argv=None):
+            raise evaluator.RouterRefused("limit_exceeded")
+        self.assertEqual(main([]), evaluator.ROUTER_REFUSED_EXIT)
 
 
 class LoadProfileTests(unittest.TestCase):
@@ -844,6 +913,33 @@ class RunFinalCheckTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIsNone(self._latest())
 
+    def test_a_refused_check_stops_the_run_and_writes_nothing(self):
+        counters: dict = {}
+
+        def fake_chat(cfg, messages):
+            if messages[0]["content"].startswith("Ты оценщик"):
+                return self.scoring_reply
+            raise evaluator.RouterRefused("model_not_allowed", "нет такой модели")
+
+        with mock.patch.object(evaluator, "chat", side_effect=fake_chat):
+            with self.assertRaises(evaluator.RouterRefused):
+                evaluator.run(self.cfg, DEFAULT_PROFILE, limit=10, dry_run=False, counters=counters)
+        self.assertIsNone(self._latest())
+        self.assertEqual(counters["router_refused"], "model_not_allowed")
+        self.assertEqual(counters["router_answer"], "нет такой модели")
+        self.assertEqual(counters["failed"], 0)
+
+    def test_a_refused_scoring_call_stops_at_the_first_news(self):
+        con = sqlite3.connect(self.path)
+        con.execute("INSERT INTO exchange_news_for_selection VALUES (2, 'вторая', 'текст', 'ru', '', '')")
+        con.commit()
+        con.close()
+        refusal = evaluator.RouterRefused("unauthenticated")
+        with mock.patch.object(evaluator, "chat", side_effect=refusal) as chat:
+            with self.assertRaises(evaluator.RouterRefused):
+                evaluator.run(self.cfg, DEFAULT_PROFILE, limit=10, dry_run=False)
+        self.assertEqual(chat.call_count, 1)
+
     def test_disabled_check_never_calls_the_model_twice(self):
         self.cfg.final_check = False
         calls = []
@@ -1015,7 +1111,7 @@ class FinalCheckDecideCallTests(unittest.TestCase):
         self.assertEqual(arguments["external_user_id"], "jev-check")
         self.assertEqual(arguments["state"], {"title": "t", "text": "b"})
         self.assertIs(arguments["questions"], evaluator.FINAL_CHECK_QUESTIONS)
-        self.assertEqual(arguments["app_url"], "https://wildcar.org")
+        self.assertNotIn("app_url", arguments)
         self.assertNotIn("text", arguments)
 
     def test_empty_model_and_provider_are_not_sent(self):

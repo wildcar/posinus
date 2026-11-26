@@ -123,7 +123,7 @@ sudoedit /etc/posinus/crawler.env
 - email в `POSINUS_USER_AGENT` — действующий технический контакт;
 - `POSINUS_SECURE=1` — только после настройки HTTPS.
 
-Для перевода новостей укажите `POSINUS_ROUTER_AUTH_TOKEN`. Это `AUTH_TOKEN` из конфигурации локального `model-router-mcp`. Модель задаёт `POSINUS_TRANSLATION_MODEL`; шаблон использует `deepseek-v4-pro`, как и конвейер. Токен остаётся только в `/etc/posinus/crawler.env` с правами `0640`.
+Для перевода новостей укажите `POSINUS_ROUTER_AUTH_TOKEN`. Это токен проекта posinus в `model-router-mcp` (начинается с `mrp_`). Его выдаёт оператор роутера в консоли, раздел «Проекты», и показывают его один раз. Общий `AUTH_TOKEN` из `.env` роутера с 26 ноября 2026 года не действует, вызов без токена проекта получает 401 даже с loopback. Модель задаёт `POSINUS_TRANSLATION_MODEL`, шаблон использует `deepseek-v4-pro`. Пара провайдера и модели должна быть выдана проекту, иначе кнопка «Перевести» покажет отказ `model_not_allowed`. Токен остаётся только в `/etc/posinus/crawler.env` с правами `0640`.
 
 Строки файла должны оставаться совместимыми с форматом shell `KEY=value`; значения с пробелами заключайте в двойные кавычки. Пути production менять без необходимости не следует:
 
@@ -388,7 +388,7 @@ sudo bash /opt/posinus/pipeline/deploy/install.sh
 2. создаёт пользователя `posinus-pipeline` в группе `posinus`;
 3. создаёт `/var/lib/posinus/pipeline`, `/var/lib/posinus/pipeline/media`, почтовый ящик `/var/lib/posinus/pipeline/requests` и контентный каталог `/var/lib/posinus/wildcar-org` для новостного раздела wildcar.org;
 4. раскладывает групповой доступ для веба (раздел 16);
-5. кладёт `/etc/posinus/pipeline.env` из шаблона и подставляет туда токен роутера из `/opt/model-router-mcp/.env`;
+5. кладёт `/etc/posinus/pipeline.env` из шаблона. Токен роутера в `ROUTER_AUTH_TOKEN` вписывает владелец: это токен проекта (`mrp_…`) из консоли роутера, раздел «Проекты». Тот же токен идёт в `POSINUS_ROUTER_AUTH_TOKEN` краулера. После правки стоит запустить `pipeline/tools/router_check.py`: он спрашивает у роутера, какие модели выданы проекту, и сверяет их с закреплёнными в конфиге и в слотах «Картины дня»;
 6. ставит и включает units: `posinus-evaluator`, `posinus-preparer`, `posinus-publisher` (service и timer на каждый), `posinus-evaluator-backfill.service` без таймера, `.path` units почтового ящика и `posinus-wildcar-org-build` (service + path — пересборка wildcar.org по маркеру от публикатора);
 7. регистрирует сервисы конвейера в `/etc/posinus/update-services`, чтобы обновление краулера останавливало их перед миграциями.
 

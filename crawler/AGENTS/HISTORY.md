@@ -2,6 +2,12 @@
 
 Newest first. Each entry is at most five lines using the format defined in `AGENTS.md`.
 
+## 2026-11-26 · Перевод: коды отказа роутера и токен проекта
+- What: `model_router.py` читает код ошибки роутера из конверта HTTP и из текста ошибки MCP. Отказ проекту и занятый общий сервер показаны на странице новости по-русски, с кодом и ответом роутера. Убраны `app_url`/`app_name` и настройки `POSINUS_APP_*`. 187 тестов.
+- Why: model-router-mcp с 18:18 UTC принимает только токен проекта и отдаёт только выданные модели. Раньше любой отказ выглядел как «model router returned HTTP N». Парная правка описана в HISTORY конвейера.
+- Files: crawler/collector/services/{model_router.py,translation.py}, posinus_crawler/settings.py, .env.example, deploy/crawler.env.example, tests/test_model_router.py, AGENTS/SPEC.md
+- Next: владелец кладёт токен проекта в `/etc/posinus/crawler.env` и просит выдать `deepseek` / `deepseek-v4-pro`; проверить кнопкой «Перевести».
+
 ## 2026-11-09 · Автопауза не трогает источники с большим числом отобранных
 - What: источник, давший за 30 дней 15 и больше отобранных новостей, не ставится на паузу по доле и по этому же числу выходит из пробного режима (`LOW_YIELD_KEEP_POSITIVES`). 181 тест.
 - Why: 22 октября Guardian ушёл на паузу с 1,98% при пороге 2%, хотя давал ~67 отобранных в месяц, больше всех. Приток в очередь упал с 15–20 до ~11 в день при 8 слотах.

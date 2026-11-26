@@ -17,6 +17,7 @@ Behavior: AGENTS/SPEC.md, sections "Сервис v0" and "Пороговая м�
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import logging
 import os
@@ -140,6 +141,98 @@ class EvaluationInvalid(ValueError):
     """The model reply failed JSON extraction or schema validation."""
 
 
+# Since 2026-11-26 the router knows its caller as a project: one token, a list
+# of granted models and, later, a monthly limit (model-router-mcp ADR-0011).
+# These answers refuse the project itself. The next news item and the next
+# attempt get the same answer, and only the router's operator can change it.
+# The texts are Russian: they reach the operator screen and the alarm as they
+# are. `provider_busy` (503) is left out on purpose: that is a queue on a
+# shared server, and the next timer run is the retry.
+ROUTER_REFUSALS = {
+    "unauthenticated": "токен проекта не принят: его нет, он неверный или отозван",
+    "project_suspended": "проект приостановлен, закрыт или его срок истёк",
+    "operator_only": "вызов закрыт для проектов, это ошибка в коде конвейера",
+    "model_not_allowed": "модель не выдана проекту",
+    "outside_perimeter": "проекту разрешены только внутренние провайдеры, а запрошен внешний",
+    "limit_exceeded": "месячный лимит проекта израсходован",
+}
+
+
+class RouterRefused(RuntimeError):
+    """The router refused the project, not this one call.
+
+    Deliberately not an McpError. Every lenient path here («the check failed,
+    keep the picture», «no verdict, let the item through», «no prompt, use the
+    template») catches McpError and carries on, which is right for an outage
+    and wrong for a model nobody granted: the pipeline would run degraded for
+    weeks without a word. A refusal stops the run instead; the three `run`
+    loops catch it, and `notify.py` tells the owner.
+    """
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        self.code = code
+        self.detail = " ".join(detail.split())[:300]
+        text = f"роутер отказал проекту ({code}): {ROUTER_REFUSALS.get(code, 'причина не названа')}"
+        if self.detail:
+            text += f". Ответ роутера: {self.detail}"
+        super().__init__(text)
+
+
+# MCP tools carry the envelope's facts in the error text: «… [code=… log_id=…]».
+_ROUTER_FACTS = re.compile(r"\[code=([a-z_]+)(?: [^\]]*)?\]")
+
+
+def _tool_failure(prefix: str, text: str) -> Exception:
+    """A failed tool call as the exception to raise: a refusal, or an McpError."""
+    found = _ROUTER_FACTS.search(text)
+    if found and found.group(1) in ROUTER_REFUSALS:
+        return RouterRefused(found.group(1), text)
+    return McpError(f"{prefix}: {text}")
+
+
+def _http_failure(exc: urllib.error.HTTPError) -> Exception:
+    """An HTTP error answer, read as the router's envelope `{"error": {code, message}}`.
+
+    The gate in front of `/mcp` answers this way before any tool runs: a
+    missing or revoked token is 401, a suspended project 403.
+    """
+    code, message = "", ""
+    try:
+        error = json.loads(exc.read().decode("utf-8", "replace")).get("error")
+    except (OSError, ValueError, AttributeError):
+        error = None
+    if isinstance(error, dict):
+        code = str(error.get("code") or "")
+        message = str(error.get("message") or "")
+    if not code and exc.code == 401:  # a 401 with no envelope is still a rejected credential
+        code = "unauthenticated"
+    if code in ROUTER_REFUSALS:
+        return RouterRefused(code, message)
+    detail = ": ".join(part for part in (code, message) if part)
+    return McpError(f"router answered HTTP {exc.code}" + (f" ({detail})" if detail else ""))
+
+
+ROUTER_REFUSED_EXIT = 3  # a script's exit code for a run the router refused
+
+
+def note_refusal(counters: dict | None, refused: RouterRefused) -> None:
+    """Leave the refusal in the run's counters; notify.py reads it from there."""
+    if counters is not None:
+        counters.update(router_refused=refused.code, router_answer=refused.detail)
+
+
+def stops_on_refusal(main):
+    """For a script's main(): a refusal ends it with a line and an exit code, not a traceback."""
+    @functools.wraps(main)
+    def wrapper(argv: list[str] | None = None) -> int:
+        try:
+            return main(argv)
+        except RouterRefused as exc:
+            log.error("run stopped: %s", exc)
+            return ROUTER_REFUSED_EXIT
+    return wrapper
+
+
 def _post(url: str, token: str | None, payload: dict[str, Any], timeout: float) -> tuple[str, str]:
     body = json.dumps(payload).encode("utf-8")
     # urllib refuses to re-POST on redirects; follow 307/308 manually
@@ -158,7 +251,7 @@ def _post(url: str, token: str | None, payload: dict[str, Any], timeout: float) 
             if exc.code in (307, 308) and exc.headers.get("Location"):
                 url = urllib.parse.urljoin(url, exc.headers["Location"])
                 continue
-            raise
+            raise _http_failure(exc) from exc
     raise McpError("too many redirects")
 
 
@@ -196,11 +289,11 @@ def call_tool(
     raw, content_type = _post(url, token, payload, timeout)
     message = _extract_rpc_response(raw, content_type, request_id)
     if "error" in message:
-        raise McpError(f"tool {tool}: {message['error'].get('message', message['error'])}")
+        raise _tool_failure(f"tool {tool}", str(message["error"].get("message", message["error"])))
     result = message["result"]
     if result.get("isError"):
         texts = [c.get("text", "") for c in result.get("content", []) if c.get("type") == "text"]
-        raise McpError(f"tool {tool} failed: {' '.join(texts) or result}")
+        raise _tool_failure(f"tool {tool} failed", " ".join(texts) or str(result))
     structured = result.get("structuredContent")
     if isinstance(structured, dict) and set(structured.keys()) == {"result"}:
         return structured["result"]  # FastMCP wraps non-object returns
@@ -236,13 +329,8 @@ class Config:
     # router's usage reports tell scoring and retelling apart. Empty falls back to
     # selector_name, which is what the evaluator has always sent.
     router_user: str = ""
-    # The application identity sent with every router call (app_url/app_name).
-    # One identity for the whole of posinus — external_user_id already tells the
-    # processes apart. The router forwards it to providers that take one
-    # (OpenRouter's HTTP-Referer/X-Title), and the URL outranks the name there.
-    # An empty value drops the field from the request.
-    app_url: str = "https://wildcar.org"
-    app_name: str = "Positive news"
+    # No app_url/app_name any more: since 2026-11-26 the router takes the
+    # application from the project token and ignores both fields.
     # max_tokens has to cover the model's reasoning tokens, not just the JSON answer.
     # deepseek-v4-pro spends ~950 completion tokens on one full 20-axis evaluation, and
     # when it hits the cap before writing content the provider returns an empty body —
@@ -282,8 +370,6 @@ class Config:
         cfg.tier = env.get("EVALUATOR_TIER", cfg.tier)
         cfg.selector_name = env.get("SELECTOR_NAME", cfg.selector_name)
         cfg.router_user = env.get("ROUTER_USER_ID", cfg.router_user)
-        cfg.app_url = env.get("ROUTER_APP_URL", cfg.app_url)
-        cfg.app_name = env.get("ROUTER_APP_NAME", cfg.app_name)
         if value := env.get("EVALUATOR_MAX_TOKENS"):
             cfg.params["max_tokens"] = int(value)
         if value := env.get("EVALUATOR_TEMPERATURE"):
@@ -306,16 +392,6 @@ class Config:
             cfg.decide_advertising_threshold = float(value)
         cfg.own_db_path = env.get("EVALUATOR_DB_PATH", cfg.own_db_path)
         return cfg
-
-
-def app_identity(cfg: Config) -> dict[str, str]:
-    """The app_url/app_name pair for any router tool call; empty ones are omitted."""
-    identity: dict[str, str] = {}
-    if cfg.app_url:
-        identity["app_url"] = cfg.app_url
-    if cfg.app_name:
-        identity["app_name"] = cfg.app_name
-    return identity
 
 
 # Provider spellings of two knobs the router passes through verbatim and
@@ -370,7 +446,6 @@ def build_chat_arguments(cfg: Config, messages: list[dict[str, str]]) -> dict[st
         "messages": messages,
         "params": cfg.params,
     }
-    arguments.update(app_identity(cfg))
     if cfg.model_id:
         arguments["model_id"] = cfg.model_id
     if cfg.provider:
@@ -920,7 +995,6 @@ def decide(cfg: Config, questions: dict[str, Any], state: Any) -> dict[str, Any]
         "external_user_id": cfg.router_user or cfg.selector_name,
         "questions": questions,
         "state": state,
-        **app_identity(cfg),
     }
     if cfg.decide_model:
         arguments["model_id"] = cfg.decide_model
@@ -1050,7 +1124,9 @@ def shadow_final_check(
     try:
         decide_appropriate, reason, reply = final_check_decide(cfg, news)
         probs = reply.get("probabilities") or {}
-    except (EvaluationInvalid, McpError, urllib.error.URLError) as exc:
+    except (EvaluationInvalid, McpError, RouterRefused, urllib.error.URLError) as exc:
+        # RouterRefused too: the decision model not being granted is recorded in
+        # the shadow table like any other failure, it does not stop the scoring.
         error = f"{type(exc).__name__}: {exc}"
         log.warning("news %s: shadow decide failed: %s", news["news_id"], error)
     if con is not None:
@@ -1249,6 +1325,7 @@ def run(cfg: Config, profile: SelectionProfile, limit: int, dry_run: bool,
 
         done, failed, selected, vetoed, total_cost, no_topic = 0, 0, 0, 0, 0.0, 0
         shadow_agree, shadow_disagree, shadow_failed = 0, 0, 0
+        refused: RouterRefused | None = None
         shadow_con = None
         if cfg.final_check and cfg.final_check_mode == "shadow" and not dry_run:
             shadow_con = open_shadow_db(cfg.own_db_path)
@@ -1259,6 +1336,9 @@ def run(cfg: Config, profile: SelectionProfile, limit: int, dry_run: bool,
                 scores, comment, topic, reply = evaluate_news(
                     cfg, news, system_prompt, axis_keys, topic_keys
                 )
+            except RouterRefused as exc:
+                refused = exc  # the rest of the queue would get the same answer
+                break
             except EvaluationInvalid as exc:
                 failed += 1
                 log.error("news %s: giving up, stays in queue: %s", news["news_id"], exc)
@@ -1275,6 +1355,9 @@ def run(cfg: Config, profile: SelectionProfile, limit: int, dry_run: bool,
             if decision == "positive" and cfg.final_check:
                 try:
                     appropriate, check_reason, check_reply = check(cfg, news)
+                except RouterRefused as exc:
+                    refused = exc
+                    break
                 except EvaluationInvalid as exc:
                     failed += 1
                     log.error("news %s: final check failed, stays in queue: %s", news["news_id"], exc)
@@ -1330,6 +1413,12 @@ def run(cfg: Config, profile: SelectionProfile, limit: int, dry_run: bool,
             if shadow_con is not None:
                 counters.update(shadow_agree=shadow_agree, shadow_disagree=shadow_disagree,
                                 shadow_failed=shadow_failed)
+        if refused is not None:
+            # Raised, not returned: the run row closes as failed with this text,
+            # and that is what the operator screen and notify.py read.
+            note_refusal(counters, refused)
+            log.error("stopped at news %s, it and the rest stay in queue", news["news_id"])
+            raise refused
         return 0 if failed == 0 else 1
     finally:
         con.close()
@@ -1405,6 +1494,7 @@ def run_backfill(cfg: Config, profile: SelectionProfile, dry_run: bool, rescore_
         con.close()
 
 
+@stops_on_refusal
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Score crawler news on the 20-axis set.")
     parser.add_argument("--limit", type=int, default=3, help="batch size (default 3)")

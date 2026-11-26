@@ -418,6 +418,23 @@ class IgnoredImageTests(unittest.TestCase):
                 preparer.run(cfg, mock.Mock(), limit=5, dry_run=False, only=None)
             self.assertEqual(seen["ignored"], {self.LOGO})
 
+    def test_a_router_refusal_stops_the_batch_and_marks_no_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = preparer.PreparerConfig(own_db=str(Path(tmp) / "own.sqlite3"), media_dir=tmp)
+            fake_news_con = mock.Mock()
+            fake_news_con.execute.return_value.fetchall.return_value = [{"news_id": 8}, {"news_id": 9}]
+            prepare = mock.Mock(side_effect=evaluator.RouterRefused("limit_exceeded"))
+            counters: dict = {}
+            with mock.patch.object(evaluator, "open_db", return_value=fake_news_con), \
+                 mock.patch.object(preparer, "prepare_one", prepare):
+                with self.assertRaises(evaluator.RouterRefused):
+                    preparer.run(cfg, mock.Mock(), limit=5, dry_run=False, only=None, counters=counters)
+            self.assertEqual(prepare.call_count, 1)
+            self.assertEqual(counters["router_refused"], "limit_exceeded")
+            con = open_own_db(cfg.own_db)
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM prepared_item").fetchone()[0], 0)
+            con.close()
+
     def test_rejects_a_non_http_url(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = preparer.PreparerConfig(own_db=str(Path(tmp) / "own.sqlite3"), media_dir=tmp)
@@ -720,8 +737,7 @@ class GenerateIllustrationTests(unittest.TestCase):
         self.assertEqual(calls["arguments"]["params"],
                          {"aspect_ratio": "3:2", "output_format": "jpeg"})
         self.assertEqual(calls["arguments"]["external_user_id"], "news-preparer")
-        self.assertEqual(calls["arguments"]["app_url"], "https://wildcar.org")
-        self.assertEqual(calls["arguments"]["app_name"], "Positive news")
+        self.assertNotIn("app_url", calls["arguments"])
         self.assertIn("Заголовок", calls["arguments"]["prompt"])
         self.assertIn("Без текста", calls["arguments"]["prompt"])
 
@@ -802,8 +818,7 @@ class ReviewIllustrationsTests(unittest.TestCase):
         self.assertEqual(first["image_mime"], "image/jpeg")
         self.assertEqual(calls[1][1]["image_mime"], "image/png")
         self.assertEqual(first["external_user_id"], "news-preparer")
-        self.assertEqual(first["app_url"], "https://wildcar.org")
-        self.assertEqual(first["app_name"], "Positive news")
+        self.assertNotIn("app_url", first)
         self.assertIn("Заголовок", first["text"])
         self.assertTrue(first["images_b64"][0])
 
@@ -1094,6 +1109,15 @@ class RepeatCheckTests(unittest.TestCase):
         with mock.patch.object(evaluator, "chat", side_effect=evaluator.McpError("down")):
             self.assertIsNone(preparer.find_duplicate(preparer.PreparerConfig(), evaluator.Config(), 30, "Т", [],
                                                       [(10, "Бейл")]))
+
+    def test_a_router_refusal_is_not_let_through(self):
+        # Lenient for an outage, not for a model nobody granted: letting it
+        # through would switch the repeat check off without a word.
+        refusal = evaluator.RouterRefused("model_not_allowed")
+        with mock.patch.object(evaluator, "chat", side_effect=refusal):
+            with self.assertRaises(evaluator.RouterRefused):
+                preparer.find_duplicate(preparer.PreparerConfig(), evaluator.Config(), 30, "Т", [],
+                                        [(10, "Бейл")])
 
     def test_no_candidates_or_empty_provider_skip_the_model(self):
         with mock.patch.object(evaluator, "chat") as chat:

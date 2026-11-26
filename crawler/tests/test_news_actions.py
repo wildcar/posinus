@@ -67,8 +67,7 @@ def test_translation_service_sends_configured_model(monkeypatch, settings, sourc
 
     assert captured["provider"] == "configured-provider"
     assert captured["model_id"] == "configured-model"
-    assert captured["app_url"] == "https://wildcar.org"
-    assert captured["app_name"] == "Positive news"
+    assert "app_url" not in captured and "app_name" not in captured
     assert translation.model_id == "actual-model"
     assert translation.body_text == "Перевод с кавычкой «пример»."
 
